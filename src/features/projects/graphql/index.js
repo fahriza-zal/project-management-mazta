@@ -112,6 +112,7 @@ export const GET_PROJECT = gql`
           id
           name
           description
+          order
           expectedStartDate
           expectedEndDate
           isCounted

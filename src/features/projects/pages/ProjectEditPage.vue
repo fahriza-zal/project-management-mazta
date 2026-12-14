@@ -124,8 +124,16 @@ function fill(project) {
     units: units.length ? units : [{ unitId: null, roleId: null }],
   }
 
+  // Sort milestones by their backend `order` before prefilling. The API returns
+  // them unordered (by id/insert order); without this the builder would show them
+  // in the wrong sequence — and because submitMilestones reassigns `order` by array
+  // position, re-saving would then corrupt the stored order.
+  const sortedMilestones = [...(project.milestones ?? [])].sort(
+    (a, b) => (a.order ?? 0) - (b.order ?? 0) || Number(a.id ?? 0) - Number(b.id ?? 0),
+  )
+
   // Existing milestones — `_id` marks them as persisted (editable, not new).
-  milestones.value = (project.milestones ?? []).map((m) => ({
+  milestones.value = sortedMilestones.map((m) => ({
     name: m.name ?? '',
     description: m.description ?? '',
     expectedStartDate: toDateInput(m.expectedStartDate),
@@ -137,7 +145,7 @@ function fill(project) {
 
   // Existing tasks (flattened from milestones), linked back to a milestone by index.
   const indexByMilestoneId = new Map(milestones.value.map((m, i) => [m._id, i]))
-  initialTasks.value = (project.milestones ?? []).flatMap((m) =>
+  initialTasks.value = sortedMilestones.flatMap((m) =>
     (m.tasks ?? []).map((t) => ({
       title: t.title ?? '',
       description: t.description ?? '',

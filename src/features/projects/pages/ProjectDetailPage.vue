@@ -101,7 +101,13 @@ function taskStatusColor(name) {
 }
 
 // ── Derived data ─────────────────────────────────────────────────────────────
-const milestones = computed(() => project.value?.milestones ?? [])
+// Sort by the backend `order`, falling back to `id` ascending (creation order)
+// when `order` is null/0 — the API returns milestones unordered otherwise.
+const milestones = computed(() =>
+  [...(project.value?.milestones ?? [])].sort(
+    (a, b) => (a.order ?? 0) - (b.order ?? 0) || Number(a.id ?? 0) - Number(b.id ?? 0),
+  ),
+)
 
 const allTasks = computed(() =>
   milestones.value.flatMap((m) => (m.tasks ?? []).map((t) => ({ ...t, _milestoneName: m.name }))),

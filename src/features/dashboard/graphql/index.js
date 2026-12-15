@@ -1,6 +1,67 @@
 import { gql } from '@apollo/client/core'
 
 /**
+ * Daftar unit/divisi (untuk pemilih unit di Virtual Office).
+ * Variables: { params: UnitParams } — { page, pageSize, search }. Returns { id, name }.
+ */
+export const LIST_UNIT = gql`
+  query ListUnit($params: UnitParams) {
+    listUnit(params: $params) {
+      data {
+        results {
+          id
+          name
+        }
+      }
+    }
+  }
+`
+
+/**
+ * Roster employee suatu unit — untuk menampilkan SELURUH anggota unit (termasuk
+ * yang idle/tak punya timesheet) di Virtual Office. Filter via `unitIds`.
+ * Variables: { params: EmployeeParams } — { page, pageSize, unitIds }.
+ */
+export const LIST_UNIT_EMPLOYEES = gql`
+  query ListUnitEmployees($params: EmployeeParams) {
+    listEmployee(params: $params) {
+      data {
+        results {
+          id
+          fullName
+          roleName
+          image
+          units {
+            id
+            name
+          }
+        }
+      }
+    }
+  }
+`
+
+/**
+ * Daftar status task (master) untuk menghitung progress task berbasis tahap
+ * workflow: posisi `currentStatus` di antara status terurut `ordering`.
+ * Returns results { id, name, ordering, isClosed }.
+ */
+export const LIST_TASK_STATUS_DEF = gql`
+  query ListTaskStatusDefinition($params: TaskStatusDefinitionParams) {
+    listTaskStatusDefinition(params: $params) {
+      data {
+        results {
+          id
+          name
+          ordering
+          isClosed
+        }
+      }
+    }
+  }
+`
+
+/**
  * Project date ranges for the dashboard Gantt timeline. Scoped by `unitIds`
  * (the signed-in user's units). Variables: { params: ProjectParams }.
  *
@@ -142,39 +203,39 @@ export const GENERAL_DASHBOARD_SUBSCRIPTION = gql`
 /** Time-series history of dashboard metrics. Response: data.historyDashboard.histories[]. */
 export const HISTORY_DASHBOARD_SUBSCRIPTION = gql`
   subscription HistoryDashboard {
-  historyDashboard {
-    histories {
-      totalMilestones
-      completedMilestones
-      totalTasks
-      completedTasks
-      estimatedSeconds
-      actualSeconds
-      progress
-      overdueTasks
-      completedOnTime
-      completedLate
-      averageCycleTime
-      averageLeadTime
-      totalComments
-      totalAttachments
-      totalStatusChanges
-      velocity
-      throughput
-      completionRate
-      activeMembers
-      averageTaskPerMember
-      utilization
-      scheduleVariance
-      efficiency
-      riskScore
-      healthScore
-      projectAgeDays
-      id
-      workDate
+    historyDashboard {
+      histories {
+        totalMilestones
+        completedMilestones
+        totalTasks
+        completedTasks
+        estimatedSeconds
+        actualSeconds
+        progress
+        overdueTasks
+        completedOnTime
+        completedLate
+        averageCycleTime
+        averageLeadTime
+        totalComments
+        totalAttachments
+        totalStatusChanges
+        velocity
+        throughput
+        completionRate
+        activeMembers
+        averageTaskPerMember
+        utilization
+        scheduleVariance
+        efficiency
+        riskScore
+        healthScore
+        projectAgeDays
+        id
+        workDate
+      }
     }
   }
-}
 `
 
 /**
@@ -200,6 +261,10 @@ export const SHEET_DASHBOARD_SUBSCRIPTION = gql`
           fullName
           image
           roleName
+          units {
+            id
+            name
+          }
         }
         task {
           ... on Task {
@@ -219,6 +284,18 @@ export const SHEET_DASHBOARD_SUBSCRIPTION = gql`
             actualSeconds
             startedAt
             doneAt
+            currentStatus {
+              id
+              name
+            }
+            milestone {
+              id
+              name
+              project {
+                id
+                name
+              }
+            }
           }
           ... on DefaultTask {
             createdAt

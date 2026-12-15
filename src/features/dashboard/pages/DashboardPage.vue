@@ -3,10 +3,16 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { useAuthStore } from '@/features/auth/stores/auth'
 import { PERM } from '@/features/dashboard/permissions'
 import { useRangeProjects } from '@/features/dashboard/composables/useDashboard'
-import { UserIcon, Squares2X2Icon, ChartBarIcon, LockClosedIcon } from '@heroicons/vue/24/outline'
-import PersonalDashboard from '@/features/dashboard/components/PersonalDashboard.vue'
+import {
+  UserIcon,
+  Squares2X2Icon,
+  ChartBarIcon,
+  BuildingOffice2Icon,
+  LockClosedIcon,
+} from '@heroicons/vue/24/outline'
 import OverviewDashboard from '@/features/dashboard/components/OverviewDashboard.vue'
 import HistoryDashboard from '@/features/dashboard/components/HistoryDashboard.vue'
+import VirtualOfficeDashboard from '@/features/dashboard/components/VirtualOfficeDashboard.vue'
 import ProjectGanttChart from '@/features/dashboard/components/ProjectGanttChart.vue'
 import UnitProjectSummary from '@/features/dashboard/components/UnitProjectSummary.vue'
 import DeadlineReminder from '@/features/dashboard/components/DeadlineReminder.vue'
@@ -58,7 +64,7 @@ const ALL_TABS = [
     label: 'Personal',
     icon: UserIcon,
     perm: PERM.PERSONAL,
-    subtitle: 'Ringkasan aktivitas timesheet Anda dan tim secara langsung.',
+    subtitle: 'Deadline minggu ini & project per unit Anda.',
   },
   {
     key: 'overview',
@@ -74,14 +80,22 @@ const ALL_TABS = [
     perm: PERM.HISTORY,
     subtitle: 'Tren metrik harian dari waktu ke waktu.',
   },
+  {
+    key: 'office',
+    label: 'Virtual Office',
+    icon: BuildingOffice2Icon,
+    // Pakai data `sheetDashboard` yang sama seperti tab Personal.
+    perm: PERM.PERSONAL,
+    subtitle: 'Kantor virtual tim Anda secara langsung.',
+  },
 ]
 
 const tabs = computed(() =>
   ALL_TABS.filter((t) => {
     if (!auth.can(t.perm)) return false
-    // Personal is per-employee; hide it for accounts without an employee record
-    // (e.g. a superadmin whose `employee` is null), since it has no data for them.
-    if (t.key === 'personal' && auth.employee?.id == null) return false
+    // Personal & Virtual Office are per-employee; hide them for accounts without an
+    // employee record (e.g. a superadmin whose `employee` is null) — no data for them.
+    if ((t.key === 'personal' || t.key === 'office') && auth.employee?.id == null) return false
     return true
   }),
 )
@@ -132,42 +146,52 @@ const activeSubtitle = computed(() => tabs.value.find((t) => t.key === tab.value
       </div>
     </div>
 
-    <!-- 1 · Pengingat deadline minggu ini — paling atas: paling actionable &
-         lintas-tab. Dari data timeline (getRangeProject), tanpa query tambahan. -->
-    <DeadlineReminder v-if="canGantt" :ranges="projectRanges" :loading="ganttLoading" />
+    <!-- Tab "Virtual Office": layar penuh kantor virtual saja — tanpa pengingat
+         deadline, timeline, atau ringkasan unit. -->
+    <VirtualOfficeDashboard v-if="tab === 'office'" @exit="tab = 'personal'" />
 
-    <!-- 2 · Isi tab aktif (Overview: alarm + kesehatan + daftar project). -->
-    <PersonalDashboard v-if="tab === 'personal'" />
-    <OverviewDashboard v-else-if="tab === 'overview'" :ranges="projectRanges" />
-    <HistoryDashboard v-else-if="tab === 'history'" />
-
-    <!-- No dashboard permitted (and no timeline either) -->
-    <BaseCard v-else-if="!canGantt">
-      <BaseEmpty
-        :icon="LockClosedIcon"
-        title="Tidak ada dashboard yang tersedia"
-        description="Anda belum memiliki izin untuk melihat dashboard apa pun."
+    <template v-else>
+      <!-- 1 · Pengingat deadline minggu ini — khusus tab Personal (bukan lintas-tab).
+           Dari data timeline (getRangeProject), tanpa query tambahan. -->
+      <DeadlineReminder
+        v-if="canGantt && tab === 'personal'"
+        :ranges="projectRanges"
+        :loading="ganttLoading"
       />
-    </BaseCard>
 
-    <!-- 3 · Timeline & ringkasan per unit — alat eksplorasi/perencanaan, jadi
-         ditaruh paling bawah. Klik unit → Gantt-nya terbuka (accordion). -->
-    <UnitProjectSummary
-      v-if="canGantt"
-      :ranges="projectRanges"
-      :loading="ganttLoading"
-      :selected-id="selectedUnitId"
-      @select="selectedUnitId = $event"
-    >
-      <template #detail>
-        <ProjectGanttChart
-          :key="selectedUnitId"
-          :ranges="unitRanges"
-          :loading="ganttLoading"
-          style="margin-top: 40px"
-          bare
+      <!-- 2 · Isi tab aktif. Tab Personal isinya cuma Deadline Minggu Ini (atas) +
+           Projek Unit (bawah). -->
+      <OverviewDashboard v-if="tab === 'overview'" :ranges="projectRanges" />
+      <HistoryDashboard v-else-if="tab === 'history'" />
+
+      <!-- No dashboard permitted (and no timeline either) -->
+      <BaseCard v-else-if="!canGantt">
+        <BaseEmpty
+          :icon="LockClosedIcon"
+          title="Tidak ada dashboard yang tersedia"
+          description="Anda belum memiliki izin untuk melihat dashboard apa pun."
         />
-      </template>
-    </UnitProjectSummary>
+      </BaseCard>
+
+      <!-- 3 · Timeline & ringkasan per unit — khusus tab Personal. Klik unit →
+           Gantt-nya terbuka (accordion). -->
+      <UnitProjectSummary
+        v-if="canGantt && tab === 'personal'"
+        :ranges="projectRanges"
+        :loading="ganttLoading"
+        :selected-id="selectedUnitId"
+        @select="selectedUnitId = $event"
+      >
+        <template #detail>
+          <ProjectGanttChart
+            :key="selectedUnitId"
+            :ranges="unitRanges"
+            :loading="ganttLoading"
+            style="margin-top: 40px"
+            bare
+          />
+        </template>
+      </UnitProjectSummary>
+    </template>
   </div>
 </template>

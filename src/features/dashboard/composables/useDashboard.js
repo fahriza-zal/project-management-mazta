@@ -1,4 +1,4 @@
-import { computed, ref, unref } from 'vue'
+import { computed, ref, unref, watch } from 'vue'
 import { useSubscription } from '@vue/apollo-composable'
 import { apolloClient } from '@/shared/graphql/apolloClient'
 import {
@@ -40,15 +40,44 @@ export function useHistoryDashboard() {
  * @returns {{ metrics, tree, loading, error, onError }}
  */
 export function useSheetDashboard(employeeId) {
-  const { result, loading, error, onError } = useSubscription(
+  const { loading, error, onError, onResult } = useSubscription(
     SHEET_DASHBOARD_SUBSCRIPTION,
     () => ({ employeeId: Number(unref(employeeId)) }),
     // Only subscribe once we actually have an employee id.
     () => ({ enabled: unref(employeeId) != null }),
   )
 
-  const metrics = computed(() => result.value?.sheetDashboard?.metrics ?? [])
-  const tree = computed(() => result.value?.sheetDashboard?.tree ?? null)
+  // Backend mengirim SELURUH `metrics` saat snapshot awal, tetapi hanya baris
+  // yang berubah (bisa 1 orang saja) pada update berikutnya. Kalau kita pakai
+  // payload apa adanya, update satu-baris akan **menggantikan** seluruh daftar
+  // dan anggota lain hilang sampai halaman di-refresh. Jadi kita akumulasi
+  // (upsert) per `employee.id`: snapshot mengisi semua, update memperbarui yang
+  // bersangkutan tanpa menghapus yang lain.
+  const byId = ref(new Map())
+  const tree = ref(null)
+
+  onResult((res) => {
+    const payload = res?.data?.sheetDashboard
+    if (!payload) return
+    const next = new Map(byId.value)
+    for (const row of payload.metrics ?? []) {
+      const id = row?.employee?.id
+      if (id != null) next.set(id, row)
+    }
+    byId.value = next
+    if (payload.tree != null) tree.value = payload.tree
+  })
+
+  // Resubscribe untuk employee lain → buang akumulasi lama.
+  watch(
+    () => unref(employeeId),
+    () => {
+      byId.value = new Map()
+      tree.value = null
+    },
+  )
+
+  const metrics = computed(() => [...byId.value.values()])
 
   return { metrics, tree, loading, error, onError }
 }
@@ -74,7 +103,9 @@ export function useRangeProjects(unitIds) {
       const { data } = await apolloClient.query({
         query: GET_RANGE_PROJECT,
         // `search`/paging kept null: the timeline shows every project in scope.
-        variables: { params: { page: 1, pageSize: 100, search: null, unitIds: ids.length ? ids : null } },
+        variables: {
+          params: { page: 1, pageSize: 100, search: null, unitIds: ids.length ? ids : null },
+        },
         fetchPolicy: 'network-only',
       })
       // `getRangeProject` returns the array directly (no `.data` envelope).

@@ -8,6 +8,7 @@ import { useToast } from '@/shared/composables/useToast'
 import { formatDate, secondsToHm, secondsToDuration } from '@/shared/utils/format'
 import {
   PencilSquareIcon,
+  DocumentDuplicateIcon,
   ViewColumnsIcon,
   ClockIcon,
   FlagIcon,
@@ -114,6 +115,16 @@ const allTasks = computed(() =>
 )
 
 const isTaskDone = (t) => !!(t.isClosed || t.currentStatus?.isClosed || t.doneAt)
+
+/** A task is overdue when it has a due date in the past and isn't done yet. */
+const isTaskOverdue = (t) => {
+  if (!t?.dueDate || isTaskDone(t)) return false
+  const due = new Date(t.dueDate)
+  if (Number.isNaN(due.getTime())) return false
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  return due < today
+}
 
 /**
  * Milestone has no `isClosed` of its own — treat it as done when it has tasks and
@@ -284,6 +295,9 @@ function activityActionColor(action) {
 
 function goToEdit() {
   router.push({ name: 'project-edit', params: { id: route.params.id } })
+}
+function goToClone() {
+  router.push({ name: 'project-create', query: { cloneFrom: route.params.id } })
 }
 function goToBoard() {
   router.push({ name: 'project-board', params: { id: route.params.id } })
@@ -462,6 +476,15 @@ onMounted(async () => {
           >
             <ArrowsRightLeftIcon class="h-4 w-4" />
             Ubah Status
+          </BaseButton>
+          <BaseButton
+            v-if="auth.can(PERM.CREATE)"
+            class="flex-1 sm:flex-none"
+            variant="outline"
+            @click="goToClone"
+          >
+            <DocumentDuplicateIcon class="h-4 w-4" />
+            Clone
           </BaseButton>
           <BaseButton
             v-if="auth.can(PERM.EDIT)"
@@ -862,6 +885,17 @@ onMounted(async () => {
                             <span v-if="t.estimatedSeconds" class="text-caption">
                               Est: {{ secondsToHm(t.estimatedSeconds) }}
                             </span>
+                            <span
+                              v-if="t.dueDate"
+                              class="inline-flex items-center gap-1 text-xs"
+                              :class="
+                                isTaskOverdue(t) ? 'font-medium text-danger' : 'text-slate-400'
+                              "
+                              :title="isTaskOverdue(t) ? 'Lewat tenggat' : 'Tenggat'"
+                            >
+                              <CalendarDaysIcon class="h-3.5 w-3.5" />
+                              {{ formatDate(t.dueDate) }}
+                            </span>
                           </div>
 
                           <!-- footer: assignees -->
@@ -1050,6 +1084,15 @@ onMounted(async () => {
                       <BaseBadge v-if="t.priority" :color="priorityColor(t.priority)" size="sm">
                         {{ humanize(t.priority) }}
                       </BaseBadge>
+                      <span
+                        v-if="t.dueDate"
+                        class="inline-flex shrink-0 items-center gap-1 text-xs"
+                        :class="isTaskOverdue(t) ? 'font-medium text-danger' : 'text-slate-400'"
+                        :title="isTaskOverdue(t) ? 'Lewat tenggat' : 'Tenggat'"
+                      >
+                        <CalendarDaysIcon class="h-3.5 w-3.5" />
+                        {{ formatDate(t.dueDate) }}
+                      </span>
                       <button
                         v-if="canToggleTaskLock(t)"
                         type="button"

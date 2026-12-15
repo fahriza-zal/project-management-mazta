@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useProjectStore } from '@/features/projects/stores/project'
 import { useToast } from '@/shared/composables/useToast'
 import { ArrowLeftIcon, CheckCircleIcon, LockClosedIcon } from '@heroicons/vue/24/outline'
@@ -16,9 +16,15 @@ import ProjectUnitBuilder from '@/features/projects/components/ProjectUnitBuilde
 import MilestoneBuilder from '@/features/projects/components/MilestoneBuilder.vue'
 import InitialTaskBuilder from '@/features/projects/components/InitialTaskBuilder.vue'
 
+const route = useRoute()
 const router = useRouter()
 const projectStore = useProjectStore()
 const { success, error: toastError } = useToast()
+
+// Clone mode: `?cloneFrom=<id>` prefills this form from an existing project so the
+// user can tweak and save it as a brand-new project — no dedicated backend op.
+const cloneSource = ref(null)
+const isCloneMode = computed(() => !!route.query.cloneFrom)
 
 const form = ref({
   name: '',
@@ -47,6 +53,10 @@ const submittingTasks = ref(false)
 const categoryOptions = ref([])
 const modeOptions = ref([])
 const priorityOptions = ref([])
+
+// Bumped after clone-prefill so the units builder remounts and re-reads form.units
+// (builders only copy their modelValue at mount — see CLAUDE.md).
+const unitBuilderKey = ref(0)
 
 /** "IN_HOUSE" → "In House" for readable enum labels. */
 function humanize(name) {
@@ -114,6 +124,65 @@ function fillFromProject(project) {
   )
 }
 
+/**
+ * Clone: copy a source project's fields into Step 1's form. Milestones & tasks are
+ * seeded separately (after the project is created) as new rows — see submitProject.
+ */
+function prefillFormFromSource(project) {
+  form.value.name = project.name ? `${project.name} (Clone)` : ''
+  form.value.prefix = project.prefix ?? ''
+  form.value.description = project.description ?? ''
+  form.value.projectCategory = matchEnum(categoryOptions, project.projectCategory)
+  form.value.projectMode = matchEnum(modeOptions, project.projectMode)
+  form.value.startDate = toDateInput(project.startDate)
+  form.value.expectedEndDate = toDateInput(project.expectedEndDate)
+  // `_unitName` / `_roleName` let ProjectUnitBuilder show the prefilled picks.
+  const units = (project.projectUnits ?? []).map((pu) => ({
+    unitId: pu.unit?.id ?? null,
+    roleId: pu.role?.id ?? null,
+    _unitName: pu.unit?.name ?? '',
+    _roleName: pu.role?.name ?? '',
+  }))
+  form.value.units = units.length ? units : [{ unitId: null, roleId: '' }]
+}
+
+/**
+ * Clone: build milestone & task rows from the source project as NEW entries (no
+ * `_id`/`_saved`), so saving them creates fresh copies under the cloned project.
+ * Tasks keep their milestone link by positional index (rows preserve source order).
+ */
+function buildCloneRows(project) {
+  const ms = (project.milestones ?? []).map((m) => ({
+    name: m.name ?? '',
+    description: m.description ?? '',
+    expectedStartDate: toDateInput(m.expectedStartDate),
+    expectedEndDate: toDateInput(m.expectedEndDate),
+    isCounted: m.isCounted ?? true,
+    dependsOnIds: [],
+  }))
+  const indexBySourceMilestoneId = new Map((project.milestones ?? []).map((m, i) => [m.id, i]))
+  const tasks = (project.milestones ?? []).flatMap((m) =>
+    (m.tasks ?? []).map((t) => ({
+      title: t.title ?? '',
+      description: t.description ?? '',
+      priority: matchEnum(priorityOptions, t.priority),
+      taskType: t.taskType ?? '',
+      dueDate: toDateInput(t.dueDate),
+      milestoneIndex: indexBySourceMilestoneId.has(t.milestone?.id)
+        ? String(indexBySourceMilestoneId.get(t.milestone?.id))
+        : '',
+    })),
+  )
+  return { ms, tasks }
+}
+
+/** Clone: remove the milestones (and, by cascade, tasks) the backend auto-generates. */
+async function deleteGeneratedDefaults(project) {
+  for (const m of project?.milestones ?? []) {
+    if (m?.id != null) await projectStore.deleteMilestone(m.id)
+  }
+}
+
 function toggleParent() {
   form.value.hasParent = !form.value.hasParent
   if (!form.value.hasParent) form.value.parentId = null
@@ -163,16 +232,34 @@ async function submitProject() {
   submittingProject.value = true
   try {
     const created = await projectStore.createProject(buildProjectInput())
-    // Pull the default milestones/tasks the backend generated, and populate the
-    // builders BEFORE unlocking steps 2 & 3 so they mount already filled.
-    try {
-      const full = await projectStore.fetchProject(created.id)
-      if (full) fillFromProject(full)
-    } catch {
-      /* defaults are optional — ignore if the fetch fails */
+    if (cloneSource.value) {
+      // Clone: drop the backend-generated defaults, then seed the builders with the
+      // source project's milestones & tasks as NEW rows (user reviews, then saves).
+      try {
+        const full = await projectStore.fetchProject(created.id)
+        if (full) await deleteGeneratedDefaults(full)
+      } catch {
+        /* if cleanup fails the user can still delete the defaults by hand */
+      }
+      const { ms, tasks } = buildCloneRows(cloneSource.value)
+      milestones.value = ms
+      initialTasks.value = tasks
+    } else {
+      // Pull the default milestones/tasks the backend generated, and populate the
+      // builders BEFORE unlocking steps 2 & 3 so they mount already filled.
+      try {
+        const full = await projectStore.fetchProject(created.id)
+        if (full) fillFromProject(full)
+      } catch {
+        /* defaults are optional — ignore if the fetch fails */
+      }
     }
     createdProject.value = created
-    success('Project created — review its default milestones and tasks below.')
+    success(
+      cloneSource.value
+        ? 'Project clone dibuat — review milestone & task-nya lalu simpan.'
+        : 'Project created — review its default milestones and tasks below.',
+    )
   } catch (err) {
     toastError(err.message)
   } finally {
@@ -372,10 +459,26 @@ function finish() {
   router.push({ name: 'projects' })
 }
 
-onMounted(() => {
-  loadChoices('PROJECT_CATEGORY', categoryOptions)
-  loadChoices('PROJECT_MODE', modeOptions)
-  loadChoices('PRIORITY', priorityOptions)
+onMounted(async () => {
+  // Await choices first — clone prefill needs them to map enum values to options.
+  await Promise.all([
+    loadChoices('PROJECT_CATEGORY', categoryOptions),
+    loadChoices('PROJECT_MODE', modeOptions),
+    loadChoices('PRIORITY', priorityOptions),
+  ])
+
+  const cloneId = route.query.cloneFrom
+  if (!cloneId) return
+  try {
+    const source = await projectStore.fetchProject(cloneId)
+    if (source) {
+      cloneSource.value = source
+      prefillFormFromSource(source)
+      unitBuilderKey.value++ // remount the units builder so it reads the prefilled units
+    }
+  } catch {
+    toastError('Gagal memuat project sumber untuk clone.')
+  }
 })
 </script>
 
@@ -387,9 +490,15 @@ onMounted(() => {
         <ArrowLeftIcon class="h-4 w-4" />
       </BaseButton>
       <div>
-        <h1 class="text-heading">Create Project</h1>
+        <h1 class="text-heading">{{ isCloneMode ? 'Clone Project' : 'Create Project' }}</h1>
         <p class="text-body mt-1">
-          Create the project first, then add its milestones and tasks — each saved separately.
+          <template v-if="isCloneMode">
+            Prefilled from the source project — edit anything, create it, then review the copied
+            milestones and tasks before saving.
+          </template>
+          <template v-else>
+            Create the project first, then add its milestones and tasks — each saved separately.
+          </template>
         </p>
       </div>
     </div>
@@ -501,6 +610,7 @@ onMounted(() => {
             </p>
           </div>
           <ProjectUnitBuilder
+            :key="unitBuilderKey"
             v-model="form.units"
             :unit-fetcher="fetchUnits"
             :role-fetcher="fetchRoles"

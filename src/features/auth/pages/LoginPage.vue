@@ -4,7 +4,6 @@ import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/features/auth/stores/auth'
 import { useToast } from '@/shared/composables/useToast'
 import { EyeIcon, EyeSlashIcon } from '@heroicons/vue/24/outline'
-import { CubeIcon } from '@heroicons/vue/24/solid'
 import AuthLayout from '@/app/layouts/AuthLayout.vue'
 import BaseInput from '@/shared/components/base/BaseInput.vue'
 
@@ -60,11 +59,7 @@ function notAvailable() {
   <AuthLayout>
     <!-- Logo -->
     <div class="mb-6 flex items-center justify-center gap-2">
-      <div
-        class="flex h-9 w-9 items-center justify-center rounded-lg bg-brand text-white shadow-glow"
-      >
-        <CubeIcon class="h-5 w-5" />
-      </div>
+      <img src="/PM.jpeg" alt="MAZTA PM" class="h-10 w-10 rounded-lg object-cover shadow-glow" />
     </div>
 
     <h2 class="mb-5 text-center text-xl font-bold text-slate-800">Sign in to your account</h2>

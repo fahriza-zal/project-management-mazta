@@ -5,7 +5,7 @@ import { storeToRefs } from 'pinia'
 import { useUiStore } from '@/shared/stores/ui'
 import { useAuthStore } from '@/features/auth/stores/auth'
 import { SIDEBAR_NAV } from '@/shared/constants/navigation'
-import { ArrowRightOnRectangleIcon, ChevronLeftIcon, CubeIcon } from '@heroicons/vue/24/outline'
+import { ArrowRightOnRectangleIcon, ChevronLeftIcon } from '@heroicons/vue/24/outline'
 import BaseTooltip from '@/shared/components/base/BaseTooltip.vue'
 
 defineProps({
@@ -51,11 +51,11 @@ function itemActive(item, href, isActive, isExactActive) {
   >
     <!-- Brand -->
     <div class="flex h-16 items-center gap-2.5 border-b border-white/50 px-5">
-      <div
-        class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand text-white shadow-glow"
-      >
-        <CubeIcon class="h-5 w-5" />
-      </div>
+      <img
+        src="/PM.jpeg"
+        alt="MAZTA PM"
+        class="h-9 w-9 shrink-0 rounded-xl object-cover shadow-glow"
+      />
       <div v-if="mobile || !sidebarCollapsed" class="overflow-hidden">
         <p class="truncate text-sm font-bold text-gradient">MAZTA PM</p>
         <p class="truncate text-[11px] text-slate-400">Project Management</p>

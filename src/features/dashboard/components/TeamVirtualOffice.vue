@@ -9,6 +9,7 @@ import {
   BuildingOffice2Icon,
   ClockIcon,
   ArrowDownTrayIcon,
+  ClipboardDocumentListIcon,
 } from '@heroicons/vue/24/solid'
 
 /**
@@ -38,8 +39,21 @@ const props = defineProps({
   // Gating tombol di kartu detail employee (dari parent, berbasis izin timesheet).
   canCalc: { type: Boolean, default: false },
   canExport: { type: Boolean, default: false },
+  // Kelola timesheet (buat/start/hold/done) — hanya relevan untuk diri sendiri,
+  // karena create & lifecycle di backend di-scope ke user yang login.
+  canManageTimesheet: { type: Boolean, default: false },
+  // Employee yang login { id, fullName } — untuk tombol akses cepat "Timesheet Saya"
+  // di HUD, yang selalu tersedia tanpa perlu klik karakter / memilih unit dulu.
+  selfEmployee: { type: Object, default: null },
 })
-const emit = defineEmits(['open-task', 'close', 'select-unit', 'calculate', 'export'])
+const emit = defineEmits([
+  'open-task',
+  'close',
+  'select-unit',
+  'calculate',
+  'export',
+  'manage-timesheet',
+])
 
 /* -------------------------------------------------------------------------- */
 /* look(): tampilan deterministik per employee id (FNV-1a + finalizer).         */
@@ -141,9 +155,24 @@ const workingCount = computed(() => chars.value.filter((c) => c.working).length)
 const idleCount = computed(() => chars.value.length - workingCount.value)
 const selectedUnitName = computed(() =>
   props.selectedUnit == null
-    ? 'Semua unit'
+    ? 'Tim Saya'
     : (props.unitOptions.find((u) => u.id === props.selectedUnit)?.name ?? 'Unit'),
 )
+
+/* ---- Konteks panel kanan: "Tim Saya" (scope login) vs unit terpilih ---- */
+// Scope login (selectedUnit null) = diri + bawahan (tree). Unit terpilih = roster unit.
+const isMyScope = computed(() => props.selectedUnit == null)
+// Punya tim bila scope login berisi lebih dari satu orang (ada bawahan).
+const hasTeam = computed(() => chars.value.length > 1)
+const panelTitle = computed(() => {
+  if (!isMyScope.value) return selectedUnitName.value
+  return hasTeam.value ? 'Tim Saya' : 'Kehadiran Saya'
+})
+const panelSubtitle = computed(() => {
+  const n = chars.value.length
+  if (!isMyScope.value) return `${n} anggota unit`
+  return hasTeam.value ? `Anda & ${n - 1} anggota tim` : 'Hanya Anda — belum punya tim'
+})
 
 // Ganti unit → minta parent tarik roster unit itu; tutup kartu detail yang terbuka.
 function selectUnit(id) {
@@ -428,6 +457,14 @@ function exportSelected() {
   const e = selectedEmployee()
   if (e) emit('export', e)
 }
+function manageSelected() {
+  const e = selectedEmployee()
+  if (e) emit('manage-timesheet', e)
+}
+// Akses cepat dari HUD: kelola timesheet diri sendiri tanpa harus klik karakter.
+function manageSelf() {
+  if (props.selfEmployee?.id != null) emit('manage-timesheet', props.selfEmployee)
+}
 
 /* ---- Jam HUD (live) ---- */
 const now = ref(new Date())
@@ -521,6 +558,16 @@ onMounted(() => {
         </div>
       </div>
 
+      <button
+        v-if="canManageTimesheet && selfEmployee?.id != null"
+        type="button"
+        class="vo-back vo-ts"
+        @click="manageSelf"
+      >
+        <ClipboardDocumentListIcon class="h-4 w-4" />
+        Timesheet Saya
+      </button>
+
       <button type="button" class="vo-back" @click="emit('close')">
         <ArrowLeftIcon class="h-4 w-4" />
         Display
@@ -543,7 +590,7 @@ onMounted(() => {
         :aria-selected="selectedUnit == null"
         @click="selectUnit(null)"
       >
-        Semua Unit
+        Tim Saya
       </button>
       <button
         v-for="u in unitOptions"
@@ -773,8 +820,17 @@ onMounted(() => {
               </svg>
             </div>
             <div class="vo-card-id">
-              <div class="vo-card-name">{{ selected.name }}</div>
+              <div class="vo-card-name">
+                {{ selected.name }}
+                <span v-if="selected.isSelf" class="vo-self-tag">Anda</span>
+              </div>
               <div class="vo-card-role">{{ selected.role }}</div>
+              <!-- Unit/tim asal orang yang diklik -->
+              <div v-if="selected.units.length" class="vo-card-units">
+                <span v-for="u in selected.units" :key="u.id" class="vo-unit-tag">{{
+                  u.name
+                }}</span>
+              </div>
               <span class="vo-chip" :style="{ background: selected.statusBg }">
                 {{ selected.statusText }}
               </span>
@@ -813,6 +869,15 @@ onMounted(() => {
               <ArrowTopRightOnSquareIcon class="h-4 w-4" />
               Buka task
             </button>
+            <button
+              v-if="canManageTimesheet && selected.isSelf"
+              type="button"
+              class="vo-btn vo-btn-primary"
+              @click="manageSelected"
+            >
+              <ClipboardDocumentListIcon class="h-4 w-4" />
+              Timesheet
+            </button>
             <button v-if="canCalc" type="button" class="vo-btn vo-btn-ghost" @click="calcSelected">
               <ClockIcon class="h-4 w-4" />
               Jam Kerja
@@ -833,7 +898,10 @@ onMounted(() => {
         <section v-else class="vo-panel">
           <div class="vo-panel-head">
             <UsersIcon class="h-4 w-4" style="color: #233a8c" />
-            <span>Kehadiran tim</span>
+            <div class="vo-panel-head-text">
+              <span class="vo-panel-title">{{ panelTitle }}</span>
+              <span class="vo-panel-sub">{{ panelSubtitle }}</span>
+            </div>
           </div>
           <div class="vo-legend">
             <span class="vo-legend-item"
@@ -1037,6 +1105,12 @@ onMounted(() => {
   font-size: 13px;
   font-weight: 700;
   cursor: pointer;
+}
+/* Tombol akses cepat "Timesheet Saya" — aksen teal, selalu tampil di HUD. */
+.vo-ts {
+  background: #2f8a85;
+  color: #fff;
+  box-shadow: inset 0 -3px 0 #1f6e6a;
 }
 .vo-hud-clock {
   flex: none;
@@ -1288,6 +1362,21 @@ onMounted(() => {
   font-weight: 700;
   color: #233a8c;
 }
+.vo-panel-head-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+.vo-panel-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #233a8c;
+}
+.vo-panel-sub {
+  font-size: 11px;
+  font-weight: 600;
+  color: #646b78;
+}
 .vo-legend {
   display: flex;
   gap: 14px;
@@ -1398,6 +1487,29 @@ onMounted(() => {
 .vo-card-role {
   font-size: 13px;
   color: #c7d2f0;
+}
+.vo-self-tag {
+  margin-left: 6px;
+  padding: 1px 6px;
+  background: #4ca394;
+  color: #fff;
+  border: 2px solid #13192d;
+  font-size: 11px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+.vo-card-units {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.vo-unit-tag {
+  padding: 1px 6px;
+  background: #e6ecfa;
+  color: #233a8c;
+  border: 2px solid #13192d;
+  font-size: 11px;
+  font-weight: 700;
 }
 .vo-chip {
   align-self: flex-start;

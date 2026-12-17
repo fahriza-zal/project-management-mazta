@@ -9,6 +9,7 @@ import { apolloClient } from '@/shared/graphql/apolloClient'
 import { LIST_UNIT, LIST_UNIT_EMPLOYEES, LIST_TASK_STATUS_DEF } from '@/features/dashboard/graphql'
 import { ExclamationTriangleIcon } from '@heroicons/vue/24/outline'
 import TeamVirtualOffice from '@/features/dashboard/components/TeamVirtualOffice.vue'
+import TimesheetManagerModal from '@/features/timesheet/components/TimesheetManagerModal.vue'
 import BaseModal from '@/shared/components/base/BaseModal.vue'
 import BaseButton from '@/shared/components/base/BaseButton.vue'
 import BaseInput from '@/shared/components/base/BaseInput.vue'
@@ -28,14 +29,23 @@ const auth = useAuthStore()
 auth.hydrate()
 
 const employeeId = computed(() => auth.employee?.id ?? null)
+// Unit milik user login — "Tim Saya" = roster lengkap unit-unit ini (sama seperti
+// mengklik unit tersebut di chip bar), bukan hierarki tree.
+const selfUnitIds = computed(() =>
+  (auth.employee?.units ?? []).map((u) => Number(u.id)).filter(Boolean),
+)
 const { metrics, tree, loading, error } = useSheetDashboard(employeeId)
 
 /* -------------------------------------------------------------------------- */
 /* Pemilih unit (semua unit perusahaan) + roster per unit                      */
 /* -------------------------------------------------------------------------- */
-const unitOptions = ref([]) // [{ id, name }] — semua unit untuk chip bar
-const selectedUnit = ref(null) // null = Semua Unit (tampilan live)
-const roster = ref([]) // employees unit terpilih (listEmployee)
+const unitOptions = ref([]) // [{ id, name, code }] — semua unit (sumber chip bar)
+const selectedUnit = ref(null) // null = "Tim Saya" (roster unit user login)
+
+// Hanya unit ini yang boleh melihat SELURUH unit perusahaan di chip bar: MRDC (MRD)
+// & Management (MAN). User di unit lain hanya melihat unit miliknya sendiri.
+const ALL_UNITS_CODES = ['MRD', 'MAN']
+const roster = ref([]) // employees roster aktif (listEmployee), overlay status live
 const rosterLoading = ref(false)
 
 async function loadUnits() {
@@ -51,6 +61,23 @@ async function loadUnits() {
   }
 }
 onMounted(loadUnits)
+
+// Kode unit milik user login — dicocokkan dari daftar unit lengkap (yang punya `code`),
+// karena units dari profil login hanya membawa id & name.
+const selfUnitCodes = computed(() => {
+  const ids = new Set(selfUnitIds.value)
+  return unitOptions.value
+    .filter((u) => ids.has(Number(u.id)))
+    .map((u) => String(u.code || '').toUpperCase())
+})
+// Boleh melihat semua unit hanya bila user ada di unit MRD / MAN.
+const canSeeAllUnits = computed(() => selfUnitCodes.value.some((c) => ALL_UNITS_CODES.includes(c)))
+// Chip bar: semua unit untuk yang berhak; selain itu hanya unit milik user sendiri.
+const visibleUnitOptions = computed(() => {
+  if (canSeeAllUnits.value) return unitOptions.value
+  const ids = new Set(selfUnitIds.value)
+  return unitOptions.value.filter((u) => ids.has(Number(u.id)))
+})
 
 /* -------------------------------------------------------------------------- */
 /* Progress task berbasis status workflow (posisi currentStatus di pipeline)   */
@@ -85,12 +112,18 @@ const statusProgress = computed(() => {
   return out
 })
 
-async function loadRoster(unitId) {
+// Tarik roster employee untuk satu/beberapa unit (listEmployee + unitIds).
+async function loadRoster(unitIds) {
+  const ids = (unitIds || []).map(Number).filter(Boolean)
+  if (!ids.length) {
+    roster.value = []
+    return
+  }
   rosterLoading.value = true
   try {
     const { data } = await apolloClient.query({
       query: LIST_UNIT_EMPLOYEES,
-      variables: { params: { page: 1, pageSize: 200, unitIds: [Number(unitId)] } },
+      variables: { params: { page: 1, pageSize: 200, unitIds: ids } },
       fetchPolicy: 'network-only',
     })
     roster.value = data?.listEmployee?.data?.results ?? []
@@ -101,11 +134,13 @@ async function loadRoster(unitId) {
   }
 }
 
+// "Tim Saya" (null) = roster unit user login; selain itu = roster unit terpilih.
 function onSelectUnit(id) {
   selectedUnit.value = id
-  if (id == null) roster.value = []
-  else loadRoster(id)
+  loadRoster(id == null ? selfUnitIds.value : [id])
 }
+// Muat "Tim Saya" (roster unit sendiri) begitu tab dibuka.
+onMounted(() => loadRoster(selfUnitIds.value))
 
 /** Depth-first list of employee ids from the `tree` hierarchy (root → leaves). */
 function flattenTree(node, depth = 0, acc = []) {
@@ -158,12 +193,12 @@ const liveById = computed(() => {
   return map
 })
 
-// Daftar yang dikirim ke office:
-// - Semua Unit → tampilan live (diri + tree).
-// - Unit tertentu → roster lengkap unit, di-overlay status live; yang tak punya
-//   metric jadi "idle" (employee saja, tanpa task).
+// Daftar yang dikirim ke office: roster unit aktif (Tim Saya = unit user login,
+// atau unit terpilih) di-overlay status live — yang tak punya metric jadi "idle"
+// (employee saja, tanpa task). Fallback ke scope live (diri + tree) saat roster
+// belum termuat / user tak punya unit, supaya diri sendiri tetap tampil.
 const members = computed(() => {
-  if (selectedUnit.value == null) return officeMembers.value
+  if (selectedUnit.value == null && !roster.value.length) return officeMembers.value
   return roster.value.map(
     (emp) => liveById.value.get(emp.id) ?? { employee: emp, task: null, currentTask: null },
   )
@@ -176,6 +211,24 @@ const timesheetStore = useTimesheetStore()
 const { success: toastOk, error: toastError } = useToast()
 const canCalc = computed(() => auth.can(TS_PERM.LIST))
 const canExport = computed(() => auth.can(TS_PERM.EXPORT))
+// Kelola timesheet dari office (buat/start/hold/done) — tampil bila user boleh
+// create atau salah satu aksi lifecycle; hanya untuk diri sendiri (TeamVirtualOffice
+// hanya memunculkan tombolnya pada karakter `isSelf`).
+const canManageTimesheet = computed(() =>
+  auth.can([TS_PERM.CREATE, TS_PERM.START, TS_PERM.HOLD, TS_PERM.CLOSE]),
+)
+
+/* --- Kelola timesheet diri sendiri --- */
+const manageOpen = ref(false)
+const manageEmployee = ref(null)
+// Employee login untuk tombol akses cepat "Timesheet Saya" di HUD office.
+const selfEmployee = computed(() =>
+  auth.employee?.id != null ? { id: auth.employee.id, fullName: auth.employee.fullName } : null,
+)
+function openManage(employee) {
+  manageEmployee.value = employee || null
+  manageOpen.value = true
+}
 
 function todayStr() {
   const d = new Date()
@@ -327,15 +380,18 @@ async function submitExport() {
         v-else
         :members="members"
         :self-id="employeeId"
-        :unit-options="unitOptions"
+        :unit-options="visibleUnitOptions"
         :selected-unit="selectedUnit"
         :members-loading="rosterLoading"
         :status-progress="statusProgress"
         :can-calc="canCalc"
         :can-export="canExport"
+        :can-manage-timesheet="canManageTimesheet"
+        :self-employee="selfEmployee"
         @select-unit="onSelectUnit"
         @calculate="openCalc"
         @export="openExport"
+        @manage-timesheet="openManage"
         @close="emit('exit')"
       />
     </template>
@@ -448,5 +504,8 @@ async function submitExport() {
         </div>
       </template>
     </BaseModal>
+
+    <!-- Kelola timesheet diri sendiri (buat / start / hold / done) -->
+    <TimesheetManagerModal v-model="manageOpen" :employee="manageEmployee" />
   </div>
 </template>

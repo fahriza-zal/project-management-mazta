@@ -31,7 +31,7 @@ messaging.onBackgroundMessage((payload) => {
   if (!title) return
   self.registration.showNotification(title, {
     body,
-    icon: '/favicon.ico',
+    icon: '/PM.jpeg',
     data: payload.data || {},
   })
 })

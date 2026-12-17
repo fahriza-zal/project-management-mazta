@@ -2,7 +2,9 @@ import { gql } from '@apollo/client/core'
 
 /**
  * Daftar unit/divisi (untuk pemilih unit di Virtual Office).
- * Variables: { params: UnitParams } — { page, pageSize, search }. Returns { id, name }.
+ * Variables: { params: UnitParams } — { page, pageSize, search }. Returns { id, name, code }.
+ * `code` dipakai untuk membatasi siapa yang boleh melihat seluruh unit (hanya unit
+ * tertentu, mis. MRDC `MRD` & Management `MAN`).
  */
 export const LIST_UNIT = gql`
   query ListUnit($params: UnitParams) {
@@ -11,6 +13,7 @@ export const LIST_UNIT = gql`
         results {
           id
           name
+          code
         }
       }
     }

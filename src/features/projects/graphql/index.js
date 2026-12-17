@@ -711,6 +711,42 @@ export const RECALCULATE_PROJECT = gql`
 `
 
 /**
+ * Project ↔ unit relation, managed one row at a time on the Edit page.
+ * `ProjectUnitInput` has no `id`, so re-sending `units` through editProject
+ * re-creates existing rows and the backend rejects them as duplicates.
+ * Variables: { input: ProjectUnitInput! } where input = { projectId, unitId, roleId }.
+ */
+export const CREATE_PROJECT_UNIT = gql`
+  mutation CreateProjectUnit($input: ProjectUnitInput!) {
+    createProjectUnit(input: $input) {
+      data {
+        id
+      }
+    }
+  }
+`
+
+/** Variables: { input: ProjectUnitInput!, editProjectUnitId: Int! }. */
+export const EDIT_PROJECT_UNIT = gql`
+  mutation EditProjectUnit($input: ProjectUnitInput!, $editProjectUnitId: Int!) {
+    editProjectUnit(input: $input, id: $editProjectUnitId) {
+      data {
+        id
+      }
+    }
+  }
+`
+
+/** Variables: { deleteProjectUnitId: Int!, hard: Boolean! }. Returns a String message. */
+export const DELETE_PROJECT_UNIT = gql`
+  mutation DeleteProjectUnit($deleteProjectUnitId: Int!, $hard: Boolean!) {
+    deleteProjectUnit(id: $deleteProjectUnitId, hard: $hard) {
+      data
+    }
+  }
+`
+
+/**
  * Searchable unit list — source for the `units[].unitId` picker on Create Project.
  * Variables: { params: UnitParams } — { page, pageSize, search }. Returns { id, name }.
  */

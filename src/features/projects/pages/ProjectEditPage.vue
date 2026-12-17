@@ -37,6 +37,9 @@ const form = ref({
   parentId: null,
   units: [{ unitId: null, roleId: '' }],
 })
+// Units as currently stored on the backend ([{ id, unitId, roleId }]) — the
+// baseline syncProjectUnits diffs against (create/edit/delete per row).
+const savedUnits = ref([])
 const milestones = ref([])
 const initialTasks = ref([])
 const errors = ref({})
@@ -111,6 +114,10 @@ function fill(project) {
     }))
     .filter((u) => u.unitId)
 
+  savedUnits.value = (project.projectUnits ?? [])
+    .filter((pu) => pu.id && pu.unit?.id)
+    .map((pu) => ({ id: pu.id, unitId: pu.unit.id, roleId: pu.role?.id ?? null }))
+
   form.value = {
     name: project.name ?? '',
     prefix: project.prefix ?? '',
@@ -169,21 +176,23 @@ function validateProject() {
   if (!form.value.projectCategory) e.projectCategory = 'Category is required'
   if (!form.value.projectMode) e.projectMode = 'Mode is required'
   if (form.value.hasParent && !form.value.parentId) e.parentId = 'Select a parent project'
+  const unitIds = form.value.units.filter((u) => u.unitId).map((u) => String(u.unitId))
   if (form.value.units.some((u) => u.roleId && !u.unitId))
     e.units = 'Every assigned role needs a unit'
+  else if (form.value.units.some((u) => u.unitId && !u.roleId))
+    e.units = 'Every unit needs a project role'
+  else if (new Set(unitIds).size !== unitIds.length) e.units = 'Each unit can only be assigned once'
 
   errors.value = e
   return Object.keys(e).length === 0
 }
 
+/**
+ * editProject input — WITHOUT `units`. ProjectUnitInput has no id, so re-sending
+ * the existing units makes the backend create them again ("duplicate entry");
+ * units are synced separately via syncProjectUnits.
+ */
 function buildProjectInput() {
-  const units = form.value.units
-    .filter((u) => u.unitId)
-    .map((u) => ({
-      unitId: Number(u.unitId),
-      roleId: u.roleId ? Number(u.roleId) : null,
-    }))
-
   return {
     name: form.value.name.trim(),
     prefix: form.value.prefix.trim(),
@@ -193,7 +202,6 @@ function buildProjectInput() {
     startDate: form.value.startDate || null,
     expectedEndDate: form.value.expectedEndDate || null,
     parentId: form.value.hasParent ? form.value.parentId : null,
-    units,
     attachments: [],
   }
 }
@@ -203,6 +211,8 @@ async function submitProject() {
   submittingProject.value = true
   try {
     await projectStore.updateProject(projectId, buildProjectInput())
+    const rows = form.value.units.filter((u) => u.unitId)
+    savedUnits.value = await projectStore.syncProjectUnits(projectId, savedUnits.value, rows)
     success('Project updated.')
   } catch (err) {
     toastError(err.message)

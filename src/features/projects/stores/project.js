@@ -28,6 +28,9 @@ import {
   RECALCULATE_PROJECT,
   LIST_UNIT,
   LIST_PROJECT_ROLE,
+  CREATE_PROJECT_UNIT,
+  EDIT_PROJECT_UNIT,
+  DELETE_PROJECT_UNIT,
   LIST_EMPLOYEE,
   CREATE_TASK_ASSIGNMENT,
   DELETE_TASK_ASSIGNMENT,
@@ -204,6 +207,56 @@ export const useProjectStore = defineStore('project', () => {
       throw new Error(error.value)
     } finally {
       saving.value = false
+    }
+  }
+
+  /**
+   * Sync a project's units against what is saved, one mutation per change.
+   * Rows are matched by unitId: a saved unit missing from `rows` is deleted, a
+   * saved unit whose role changed is edited, and an unsaved unit is created.
+   * (editProject cannot do this: ProjectUnitInput has no id, so sending `units`
+   * there re-creates existing rows → "duplicate entry".)
+   * @param {number|string} projectId
+   * @param {Array<{ id, unitId, roleId }>} saved  units currently stored on the backend
+   * @param {Array<{ unitId, roleId }>} rows       units wanted after the edit
+   * @returns the synced list `[{ id, unitId, roleId }]`
+   */
+  async function syncProjectUnits(projectId, saved, rows) {
+    const pid = Number(projectId)
+    const savedByUnit = new Map(saved.map((s) => [Number(s.unitId), s]))
+    const wanted = rows.map((r) => ({ unitId: Number(r.unitId), roleId: Number(r.roleId) }))
+    const wantedUnits = new Set(wanted.map((w) => w.unitId))
+    const result = []
+    try {
+      for (const s of saved) {
+        if (wantedUnits.has(Number(s.unitId))) continue
+        await apolloClient.mutate({
+          mutation: DELETE_PROJECT_UNIT,
+          variables: { deleteProjectUnitId: Number(s.id), hard: false },
+        })
+      }
+      for (const w of wanted) {
+        const input = { projectId: pid, unitId: w.unitId, roleId: w.roleId }
+        const existing = savedByUnit.get(w.unitId)
+        if (existing) {
+          if (Number(existing.roleId) !== w.roleId) {
+            await apolloClient.mutate({
+              mutation: EDIT_PROJECT_UNIT,
+              variables: { editProjectUnitId: Number(existing.id), input },
+            })
+          }
+          result.push({ id: existing.id, ...w })
+        } else {
+          const { data } = await apolloClient.mutate({
+            mutation: CREATE_PROJECT_UNIT,
+            variables: { input },
+          })
+          result.push({ id: data?.createProjectUnit?.data?.id, ...w })
+        }
+      }
+      return result
+    } catch (err) {
+      throw new Error(toMessage(err, 'Gagal menyimpan unit project.'))
     }
   }
 
@@ -617,6 +670,7 @@ export const useProjectStore = defineStore('project', () => {
     fetchProjectBoard,
     createProject,
     updateProject,
+    syncProjectUnits,
     deleteProject,
     createMilestone,
     updateMilestone,

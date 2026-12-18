@@ -42,6 +42,13 @@ export const LOGIN = gql`
             id
             name
           }
+          user {
+            id
+            groups {
+              id
+              name
+            }
+          }
         }
       }
     }
@@ -119,6 +126,13 @@ export const CHANGE_PASSWORD = gql`
           companies {
             id
             name
+          }
+          user {
+            id
+            groups {
+              id
+              name
+            }
           }
         }
       }

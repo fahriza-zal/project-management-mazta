@@ -26,3 +26,10 @@ export const PERM = {
   // Attachment (project & task share one mutation)
   CREATE_ATTACHMENT: 'createProjectAttachment',
 }
+
+/**
+ * Permission group (saved at login from `employee.user.groups`) whose members
+ * get the unit filter on the project list and may browse any unit's projects.
+ * Matched by name, not id, since group ids differ between databases.
+ */
+export const PM_ADMIN_GROUP = 'Project Management Admin'

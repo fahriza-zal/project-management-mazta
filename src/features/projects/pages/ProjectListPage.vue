@@ -4,7 +4,7 @@ import { useRouter, RouterLink } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { useProjectStore } from '@/features/projects/stores/project'
 import { useAuthStore } from '@/features/auth/stores/auth'
-import { PERM } from '@/features/projects/permissions'
+import { PERM, PM_ADMIN_GROUP } from '@/features/projects/permissions'
 import { useToast } from '@/shared/composables/useToast'
 import { formatDate } from '@/shared/utils/format'
 import {
@@ -22,6 +22,7 @@ import {
 } from '@heroicons/vue/24/outline'
 import BaseButton from '@/shared/components/base/BaseButton.vue'
 import BaseInput from '@/shared/components/base/BaseInput.vue'
+import BaseMultiSelect from '@/shared/components/base/BaseMultiSelect.vue'
 import BaseCard from '@/shared/components/base/BaseCard.vue'
 import BaseTable from '@/shared/components/base/BaseTable.vue'
 import BaseBadge from '@/shared/components/base/BaseBadge.vue'
@@ -40,12 +41,30 @@ const { items, pagination, loading } = storeToRefs(store)
 const { success, error: toastError } = useToast()
 
 /**
- * Unit ids to scope the project list by: always the signed-in employee's own
- * units (regardless of their position in the hierarchy).
+ * Members of the "Project Management Admin" group (and superusers) get a unit
+ * filter and may browse any unit's projects; everyone else is always scoped to
+ * their own units.
  */
+const isPmAdmin = computed(() => !!auth.user?.isSuperuser || auth.inGroup(PM_ADMIN_GROUP))
+const unitFilter = ref([]) // admin-picked unit ids; empty = every project
+
+/** The signed-in employee's own units. */
 const myUnitIds = computed(() =>
   (auth.employee?.units ?? []).map((u) => Number(u.id)).filter(Boolean),
 )
+
+/** Unit ids sent to listProject: admin → the picked units (empty = all); else own units. */
+const scopedUnitIds = computed(() =>
+  isPmAdmin.value ? unitFilter.value.map(Number) : myUnitIds.value,
+)
+
+const fetchUnits = (term) => store.fetchUnitOptions(term)
+
+function onUnitFilterChange(ids) {
+  unitFilter.value = ids
+  page.value = 1
+  load()
+}
 
 const search = ref('')
 // Default ke card di layar mobile (< breakpoint `sm` Tailwind = 640px), table di desktop.
@@ -131,7 +150,7 @@ function load() {
       page: page.value,
       pageSize: PAGE_SIZE,
       search: search.value.trim() || null,
-      unitIds: myUnitIds.value,
+      unitIds: scopedUnitIds.value,
     })
     .catch((err) => toastError(err.message))
 }
@@ -265,13 +284,27 @@ onMounted(() => {
       </RouterLink>
     </div>
 
-    <!-- Toolbar -->
-    <BaseCard :padded="false">
+    <!-- Toolbar — raised above the list: `.surface` (backdrop-blur) makes each card
+         its own stacking context, so the unit-filter dropdown would otherwise sit
+         behind the list card below. Kept at z-20, under the sticky Navbar (z-30). -->
+    <BaseCard :padded="false" class="relative z-20">
       <div class="flex flex-col gap-3 p-4 sm:flex-row sm:items-center">
-        <div class="w-full sm:max-w-xs">
+        <div class="w-full sm:max-w-xs [&_input]:!border-slate-300">
           <BaseInput v-model="search" placeholder="Search projects…" @update:model-value="onSearch">
             <template #prefix><MagnifyingGlassIcon class="h-4 w-4" /></template>
           </BaseInput>
+        </div>
+
+        <!-- Unit filter — Project Management Admin only -->
+        <!-- Visible border on the filter input (BaseMultiSelect defaults to a near-invisible white one). -->
+        <div v-if="isPmAdmin" class="w-full sm:max-w-sm [&_input]:!border-slate-300">
+          <BaseMultiSelect
+            :model-value="unitFilter"
+            placeholder="Filter unit (kosong = semua)…"
+            empty-text="No units found."
+            :fetcher="fetchUnits"
+            @update:model-value="onUnitFilterChange"
+          />
         </div>
 
         <div class="flex items-center gap-1 rounded-xl border border-slate-200 p-1 sm:ml-auto">

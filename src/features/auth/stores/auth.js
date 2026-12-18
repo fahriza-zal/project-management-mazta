@@ -38,6 +38,24 @@ export const useAuthStore = defineStore('auth', () => {
     return permissionSet.value.has(perm)
   }
 
+  /**
+   * Permission groups of the signed-in user, from `employee.user.groups`
+   * ([{ id, name }]). Requested at login, so sessions from before this field was
+   * added have none until the user signs in again.
+   */
+  const groups = computed(() => employee.value?.user?.groups ?? [])
+
+  /** Whether the user belongs to the permission group with this name (case-insensitive). */
+  function inGroup(groupName) {
+    const target = String(groupName).trim().toLowerCase()
+    return groups.value.some(
+      (g) =>
+        String(g.name ?? '')
+          .trim()
+          .toLowerCase() === target,
+    )
+  }
+
   /** Normalized view of the signed-in account for the UI. */
   const profile = computed(() => {
     if (!user.value) return null
@@ -240,6 +258,8 @@ export const useAuthStore = defineStore('auth', () => {
     profile,
     isAuthenticated,
     can,
+    groups,
+    inGroup,
     login,
     registerDevice,
     hydrate,

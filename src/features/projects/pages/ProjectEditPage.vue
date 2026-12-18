@@ -103,6 +103,13 @@ function matchEnum(options, value) {
   return options.value.find((o) => String(o.value).toLowerCase() === v)?.value ?? value
 }
 
+/** projectUnits from the API → the `[{ id, unitId, roleId }]` baseline syncProjectUnits diffs against. */
+function toSavedUnits(projectUnits) {
+  return (projectUnits ?? [])
+    .filter((pu) => pu.id && pu.unit?.id)
+    .map((pu) => ({ id: pu.id, unitId: pu.unit.id, roleId: pu.role?.id ?? null }))
+}
+
 /** Prefill the form from an existing project (project, units, milestones, tasks). */
 function fill(project) {
   const units = (project.projectUnits ?? [])
@@ -114,9 +121,7 @@ function fill(project) {
     }))
     .filter((u) => u.unitId)
 
-  savedUnits.value = (project.projectUnits ?? [])
-    .filter((pu) => pu.id && pu.unit?.id)
-    .map((pu) => ({ id: pu.id, unitId: pu.unit.id, roleId: pu.role?.id ?? null }))
+  savedUnits.value = toSavedUnits(project.projectUnits)
 
   form.value = {
     name: project.name ?? '',
@@ -211,8 +216,13 @@ async function submitProject() {
   submittingProject.value = true
   try {
     await projectStore.updateProject(projectId, buildProjectInput())
+    // Re-read the units the backend actually holds AFTER editProject: editProject
+    // without `units` can drop the existing ones, so diffing against the stale
+    // prefill baseline would skip them (only the newly added unit would be created).
+    const fresh = await projectStore.fetchProject(projectId)
+    const actual = toSavedUnits(fresh?.projectUnits)
     const rows = form.value.units.filter((u) => u.unitId)
-    savedUnits.value = await projectStore.syncProjectUnits(projectId, savedUnits.value, rows)
+    savedUnits.value = await projectStore.syncProjectUnits(projectId, actual, rows)
     success('Project updated.')
   } catch (err) {
     toastError(err.message)
